@@ -40,11 +40,18 @@ export default function CustomNode({ data, selected }) {
     requestsHandled = 0,
     lbStrategy,
     queueDepth = 0,
-    dlqDepth = 0
+    dlqDepth = 0,
+    accentColor,
+    isProminent
   } = data;
 
   const Icon = ICON_MAP[type] || Server;
   const statusColorClass = COLOR_MAP[status] || COLOR_MAP.active;
+
+  // Build dynamic border style for accent colors
+  const accentBorderStyle = accentColor && status === 'active'
+    ? { borderColor: accentColor, boxShadow: `0 0 12px ${accentColor}20` }
+    : {};
 
   const renderMetrics = () => {
     switch (type) {
@@ -109,7 +116,10 @@ export default function CustomNode({ data, selected }) {
   };
 
   return (
-    <div className={`px-4 py-3 rounded-xl border glass-panel transition-all duration-300 ${statusColorClass} ${selected ? 'ring-2 ring-blue-500/60 scale-[1.03]' : ''} w-[160px]`}>
+    <div
+      className={`px-4 py-3 rounded-xl border glass-panel transition-all duration-300 ${statusColorClass} ${selected ? 'ring-2 ring-blue-500/60 scale-[1.03]' : ''} ${isProminent ? 'w-[180px] scale-105' : 'w-[160px]'}`}
+      style={accentBorderStyle}
+    >
       {/* Node Handles */}
       {type !== 'cdn' && (
         <Handle

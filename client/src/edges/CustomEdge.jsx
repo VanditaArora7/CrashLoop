@@ -1,5 +1,5 @@
 import React from 'react';
-import { getBezierPath } from '@xyflow/react';
+import { getBezierPath, EdgeLabelRenderer } from '@xyflow/react';
 
 export default function CustomEdge({
   id,
@@ -22,11 +22,11 @@ export default function CustomEdge({
     targetPosition,
   });
 
-  const { trafficLoad = 0, isCircuitOpen = false, isCircuitHalfOpen = false, packets = [] } = data;
+  const { trafficLoad = 0, isCircuitOpen = false, isCircuitHalfOpen = false, packets = [], label, thick } = data;
 
   // Defaults
   let strokeColor = 'rgba(63, 63, 70, 0.6)'; // zinc-800
-  let strokeWidth = 2.5;
+  let strokeWidth = thick ? 4 : 2.5;
   let isAnimated = false;
   let animationSpeed = '0s';
 
@@ -136,6 +136,24 @@ export default function CustomEdge({
           />
         </circle>
       ))}
+
+      {/* Edge label */}
+      {label && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${(sourceX + targetX) / 2}px, ${(sourceY + targetY) / 2}px)`,
+              pointerEvents: 'all',
+            }}
+            className="nodrag nopan"
+          >
+            <span className="text-[9px] font-bold font-mono px-1.5 py-0.5 rounded bg-zinc-950/80 border border-zinc-700 text-zinc-400 whitespace-nowrap">
+              {label}
+            </span>
+          </div>
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 }

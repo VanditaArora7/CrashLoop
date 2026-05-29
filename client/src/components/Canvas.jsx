@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
@@ -49,6 +49,39 @@ const edgeTypes = {
   customEdge: CustomEdge
 };
 
+// Local-state wrapper for range inputs so they feel responsive during drag
+// and only emit to the server when the user releases the pointer.
+function SliderControl({ icon, label, unit, min, max, value, onCommit, accent }) {
+  const [localValue, setLocalValue] = useState(null);
+  const displayValue = localValue !== null ? localValue : value;
+
+  return (
+    <div className="flex items-center gap-2">
+      {icon}
+      <span className="text-[10px] text-zinc-400 font-mono">{label}</span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={displayValue}
+        onChange={(e) => setLocalValue(parseInt(e.target.value))}
+        onPointerUp={(e) => {
+          onCommit(parseInt(e.target.value));
+          setLocalValue(null);
+        }}
+        onKeyUp={(e) => {
+          onCommit(parseInt(e.target.value));
+          setLocalValue(null);
+        }}
+        className={`w-20 ${accent}`}
+      />
+      <span className={`text-[10px] font-semibold font-mono w-10 ${accent.replace('accent-', 'text-')}`}>
+        {displayValue}{unit}
+      </span>
+    </div>
+  );
+}
+
 export default function Canvas({ socket, isSimulating, requestsPerSecond, onToggleSimulation, onRpsChange, setCurrentScenario }) {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -56,6 +89,63 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
   const [selectedNode, setSelectedNode] = useState(null);
   const [lbStrategies, setLbStrategies] = useState({});
   const reactFlowWrapper = useRef(null);
+  const undoStackRef = useRef([]);
+  const redoStackRef = useRef([]);
+  const MAX_HISTORY = 20;
+
+  // Snapshot current topology for undo/redo
+  const pushHistory = useCallback(() => {
+    if (!reactFlowInstance) return;
+    const snapshot = {
+      nodes: reactFlowInstance.getNodes().map(n => ({ ...n })),
+      edges: reactFlowInstance.getEdges().map(e => ({ ...e }))
+    };
+    undoStackRef.current.push(snapshot);
+    if (undoStackRef.current.length > MAX_HISTORY) {
+      undoStackRef.current.shift();
+    }
+    redoStackRef.current = []; // Clear redo on new action
+  }, [reactFlowInstance]);
+
+  const handleUndo = useCallback(() => {
+    if (undoStackRef.current.length === 0) return;
+    if (!reactFlowInstance) return;
+
+    const current = {
+      nodes: reactFlowInstance.getNodes().map(n => ({ ...n })),
+      edges: reactFlowInstance.getEdges().map(e => ({ ...e }))
+    };
+
+    const previous = undoStackRef.current.pop();
+    redoStackRef.current.push(current);
+
+    setNodes(previous.nodes);
+    setEdges(previous.edges);
+
+    const serverNodes = previous.nodes.map(n => ({ ...n.data, position: n.position }));
+    const serverEdges = previous.edges.map(e => ({ id: e.id, source: e.source, target: e.target }));
+    socket.emit('update_topology', { nodes: serverNodes, edges: serverEdges });
+  }, [reactFlowInstance, setNodes, setEdges, socket]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStackRef.current.length === 0) return;
+    if (!reactFlowInstance) return;
+
+    const current = {
+      nodes: reactFlowInstance.getNodes().map(n => ({ ...n })),
+      edges: reactFlowInstance.getEdges().map(e => ({ ...e }))
+    };
+
+    const next = redoStackRef.current.pop();
+    undoStackRef.current.push(current);
+
+    setNodes(next.nodes);
+    setEdges(next.edges);
+
+    const serverNodes = next.nodes.map(n => ({ ...n.data, position: n.position }));
+    const serverEdges = next.edges.map(e => ({ id: e.id, source: e.source, target: e.target }));
+    socket.emit('update_topology', { nodes: serverNodes, edges: serverEdges });
+  }, [reactFlowInstance, setNodes, setEdges, socket]);
 
   // Sync state with socket updates
   useEffect(() => {
@@ -79,7 +169,7 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
         target: e.target,
         type: 'customEdge',
         markerEnd: { type: MarkerType.ArrowClosed, color: 'rgba(255,255,255,0.15)' },
-        data: { trafficLoad: 0, packets: [] }
+        data: { ...(e.data || {}), trafficLoad: 0, packets: [] }
       }));
 
       setNodes(formattedNodes);
@@ -112,7 +202,7 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
             target: serverEdge.target,
             type: 'customEdge',
             markerEnd: { type: MarkerType.ArrowClosed, color: 'rgba(255,255,255,0.15)' },
-            data: existing?.data || { trafficLoad: 0, packets: [] }
+            data: { ...(serverEdge.data || {}), ...(existing?.data || {}), trafficLoad: existing?.data?.trafficLoad || 0, packets: existing?.data?.packets || [] }
           };
         });
       });
@@ -289,8 +379,15 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
     setSelectedNode(selected);
   }, [nodes]);
 
+  // Derive the latest node data for the selected node so inspector controls stay current
+  const activeSelectedNode = useMemo(() => {
+    if (!selectedNode) return null;
+    return nodes.find(n => n.id === selectedNode.id) || selectedNode;
+  }, [nodes, selectedNode]);
+
   // Notify server of physical changes in graph (e.g. dragging position)
   const onNodeDragStop = useCallback((event, node) => {
+    pushHistory();
     // Update local state first to prevent jumpy motions
     setNodes(nds => nds.map(n => n.id === node.id ? { ...n, position: node.position } : n));
     
@@ -303,7 +400,7 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
       const updatedEdges = currentEdges.map(e => ({ id: e.id, source: e.source, target: e.target }));
       socket.emit('update_topology', { nodes: updatedNodes, edges: updatedEdges });
     }, 50);
-  }, [socket, setNodes, reactFlowInstance]);
+  }, [socket, setNodes, reactFlowInstance, pushHistory]);
 
   // Drag and Drop files from Sidebar
   const onDragOver = useCallback((event) => {
@@ -354,14 +451,16 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
       const updatedNodes = [...nodes.map(n => n.data), newNode.data];
       const updatedEdges = edges.map(e => ({ id: e.id, source: e.source, target: e.target }));
       
+      pushHistory();
       setNodes(nds => [...nds, newNode]);
       socket.emit('update_topology', { nodes: updatedNodes, edges: updatedEdges });
     },
-    [reactFlowInstance, nodes, edges, socket, setNodes]
+    [reactFlowInstance, nodes, edges, socket, setNodes, pushHistory]
   );
 
   // Manage connection creations (source -> target handles)
   const onConnect = useCallback((connection) => {
+    pushHistory();
     const newEdge = {
       ...connection,
       id: `edge-${connection.source}-${connection.target}`,
@@ -378,12 +477,13 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
       const updatedEdges = [...edges, newEdge].map(e => ({ id: e.id, source: e.source, target: e.target }));
       socket.emit('update_topology', { nodes: updatedNodes, edges: updatedEdges });
     }, 50);
-  }, [nodes, edges, socket, setEdges]);
+  }, [nodes, edges, socket, setEdges, pushHistory]);
 
   // Remove elements from workspace
   const onDeleteSelectedNode = useCallback(() => {
     if (!selectedNode) return;
 
+    pushHistory();
     const updatedNodes = nodes.filter(n => n.id !== selectedNode.id);
     const updatedEdges = edges.filter(e => e.source !== selectedNode.id && e.target !== selectedNode.id);
 
@@ -395,7 +495,7 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
       nodes: updatedNodes.map(n => n.data),
       edges: updatedEdges.map(e => ({ id: e.id, source: e.source, target: e.target }))
     });
-  }, [selectedNode, nodes, edges, socket, setNodes, setEdges]);
+  }, [selectedNode, nodes, edges, socket, setNodes, setEdges, pushHistory]);
 
   // Node controls emitters
   const triggerNodeControl = (action, value = null) => {
@@ -426,10 +526,22 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
           onDeleteSelectedNode();
         }
       }
+      if (e.key === 'z' && e.ctrlKey) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      }
+      if (e.key === 'y' && e.ctrlKey) {
+        e.preventDefault();
+        handleRedo();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedNode, onDeleteSelectedNode]);
+  }, [selectedNode, onDeleteSelectedNode, handleUndo, handleRedo]);
 
   return (
     <div className="flex-1 h-full flex flex-col relative" ref={reactFlowWrapper}>
@@ -465,6 +577,49 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              const data = {
+                nodes: nodes.map(n => ({ ...n.data, position: n.position })),
+                edges: edges.map(e => ({ id: e.id, source: e.source, target: e.target }))
+              };
+              const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `crashloop-topology-${Date.now()}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="px-3 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 text-[11px] text-zinc-300 font-medium transition-colors"
+          >
+            Export
+          </button>
+          <label className="px-3 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 text-[11px] text-zinc-300 font-medium transition-colors cursor-pointer">
+            Import
+            <input
+              type="file"
+              accept=".json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                  try {
+                    const data = JSON.parse(ev.target.result);
+                    if (data.nodes && data.edges) {
+                      socket.emit('update_topology', data);
+                    }
+                  } catch {
+                    alert('Invalid topology JSON file');
+                  }
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
           <button
             onClick={() => socket.emit('save_layout')}
             className="px-3 py-1.5 rounded-lg border border-zinc-800 hover:bg-zinc-900 text-[11px] text-zinc-300 font-medium transition-colors"
@@ -506,27 +661,27 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
       </div>
 
       {/* Selected Node Details Drawer */}
-      {selectedNode && (
+      {activeSelectedNode && (
         <div className="absolute bottom-4 left-4 right-4 z-10 glass-panel rounded-xl p-4 flex flex-col md:flex-row gap-4 justify-between items-start md:items-center animate-in fade-in slide-in-from-bottom-2 duration-300">
           <div className="flex items-center gap-3">
             <div className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 flex items-center justify-center">
-              {React.createElement(nodeIcons[selectedNode.type] || Server, { size: 20 })}
+              {React.createElement(nodeIcons[activeSelectedNode.type] || Server, { size: 20 })}
             </div>
             <div>
               <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
-                <span>{selectedNode.data.label}</span>
+                <span>{activeSelectedNode.data.label}</span>
                 <span className="text-[10px] text-zinc-500 font-mono uppercase bg-zinc-900 px-1.5 py-0.5 border border-zinc-800 rounded">
-                  {selectedNode.type}
+                  {activeSelectedNode.type}
                 </span>
               </h3>
-              <p className="text-[10px] text-zinc-400 mt-1">ID: {selectedNode.id}</p>
+              <p className="text-[10px] text-zinc-400 mt-1">ID: {activeSelectedNode.id}</p>
             </div>
           </div>
 
           {/* Node controls panel */}
           <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
             {/* Strategy selector (only load balancer) */}
-            {selectedNode.type === 'load-balancer' && (
+            {activeSelectedNode.type === 'load-balancer' && (
               <div className="flex items-center gap-2 border border-zinc-800 rounded-lg p-1 bg-zinc-950/40">
                 <span className="text-[9px] font-bold text-zinc-500 tracking-wider uppercase px-2">Balancing:</span>
                 {['round-robin', 'least-connections', 'random'].map(strat => (
@@ -534,8 +689,8 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
                     key={strat}
                     onClick={() => triggerLbStrategyChange(strat)}
                     className={`px-2 py-1 rounded text-[10px] font-semibold transition-colors uppercase ${
-                      lbStrategies[selectedNode.id] === strat || (strat === 'round-robin' && !lbStrategies[selectedNode.id])
-                        ? 'bg-blue-600 text-white' 
+                      lbStrategies[activeSelectedNode.id] === strat || (strat === 'round-robin' && !lbStrategies[activeSelectedNode.id])
+                        ? 'bg-blue-600 text-white'
                         : 'text-zinc-400 hover:bg-zinc-800'
                     }`}
                   >
@@ -546,41 +701,100 @@ export default function Canvas({ socket, isSimulating, requestsPerSecond, onTogg
             )}
 
             {/* Custom sliders for DB/Cache Latency and Failure Rate */}
-            {(selectedNode.type === 'database' || selectedNode.type === 'api' || selectedNode.type === 'cache') && (
+            {(activeSelectedNode.type === 'database' || activeSelectedNode.type === 'api' || activeSelectedNode.type === 'cache') && (
               <div className="flex gap-4 border border-zinc-800/80 rounded-lg px-3 py-1.5 bg-zinc-950/20">
-                <div className="flex items-center gap-2">
-                  <Clock size={12} className="text-zinc-500" />
-                  <span className="text-[10px] text-zinc-400 font-mono">LAT:</span>
-                  <input
-                    type="range"
-                    min={selectedNode.type === 'cache' ? '1' : '10'}
-                    max="1000"
-                    value={selectedNode.data.latency || 10}
-                    onChange={(e) => triggerNodeControl('set_latency', parseInt(e.target.value))}
-                    className="w-20 accent-blue-500"
-                  />
-                  <span className="text-[10px] text-blue-400 font-semibold font-mono w-10">{selectedNode.data.latency}ms</span>
-                </div>
+                <SliderControl
+                  icon={<Clock size={12} className="text-zinc-500" />}
+                  label="LAT:"
+                  unit="ms"
+                  min={activeSelectedNode.type === 'cache' ? 1 : 10}
+                  max={1000}
+                  value={activeSelectedNode.data.latency || 10}
+                  onCommit={(v) => triggerNodeControl('set_latency', v)}
+                  accent="accent-blue-500"
+                />
+                <SliderControl
+                  icon={<Percent size={12} className="text-zinc-500" />}
+                  label="FAIL%:"
+                  unit="%"
+                  min={0}
+                  max={100}
+                  value={Math.round((activeSelectedNode.data.failureRate || 0) * 100)}
+                  onCommit={(v) => triggerNodeControl('set_failure_rate', v / 100)}
+                  accent="accent-red-500"
+                />
+              </div>
+            )}
 
-                <div className="flex items-center gap-2">
-                  <Percent size={12} className="text-zinc-500" />
-                  <span className="text-[10px] text-zinc-400 font-mono">FAIL%:</span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={Math.round((selectedNode.data.failureRate || 0) * 100)}
-                    onChange={(e) => triggerNodeControl('set_failure_rate', parseFloat(e.target.value) / 100)}
-                    className="w-20 accent-red-500"
-                  />
-                  <span className="text-[10px] text-red-400 font-semibold font-mono w-8">{Math.round((selectedNode.data.failureRate || 0) * 100)}%</span>
-                </div>
+            {/* Cache Hit Ratio slider (CDN + Cache) */}
+            {(activeSelectedNode.type === 'cdn' || activeSelectedNode.type === 'cache') && (
+              <div className="flex items-center gap-2 border border-zinc-800/80 rounded-lg px-3 py-1.5 bg-zinc-950/20">
+                <Zap size={12} className="text-amber-500" />
+                <span className="text-[10px] text-zinc-400 font-mono">HIT%:</span>
+                <SliderControl
+                  label=""
+                  unit="%"
+                  min={0}
+                  max={100}
+                  value={Math.round((activeSelectedNode.data.cacheHitRatio ?? (activeSelectedNode.type === 'cdn' ? 0.6 : 0.75)) * 100)}
+                  onCommit={(v) => triggerNodeControl('set_cache_hit_ratio', v / 100)}
+                  accent="accent-amber-500"
+                />
+              </div>
+            )}
+
+            {/* Queue Worker Rate slider (Queue) */}
+            {activeSelectedNode.type === 'queue' && (
+              <div className="flex items-center gap-2 border border-zinc-800/80 rounded-lg px-3 py-1.5 bg-zinc-950/20">
+                <Layers size={12} className="text-purple-400" />
+                <span className="text-[10px] text-zinc-400 font-mono">WORKER:</span>
+                <SliderControl
+                  label=""
+                  unit="/s"
+                  min={1}
+                  max={50}
+                  value={activeSelectedNode.data.workerRate || 5}
+                  onCommit={(v) => socket.emit('set_queue_rate', { jobsPerSecond: v })}
+                  accent="accent-purple-500"
+                />
+              </div>
+            )}
+
+            {/* Circuit Breaker Config (API nodes with downstream DB) */}
+            {activeSelectedNode.type === 'api' && (
+              <div className="flex items-center gap-3 border border-zinc-800/80 rounded-lg px-3 py-1.5 bg-zinc-950/20">
+                <SliderControl
+                  icon={<AlertOctagon size={12} className="text-orange-400" />}
+                  label="CB THR:"
+                  unit=""
+                  min={1}
+                  max={10}
+                  value={activeSelectedNode.data.cbThreshold || 3}
+                  onCommit={(v) => {
+                    const dbId = edges.find(e => e.source === activeSelectedNode.id && nodes.find(n => n.id === e.target)?.type === 'database')?.target;
+                    if (dbId) socket.emit('set_cb_config', { apiId: activeSelectedNode.id, dependencyId: dbId, failureThreshold: v });
+                  }}
+                  accent="accent-orange-500"
+                />
+                <SliderControl
+                  icon={<Clock size={12} className="text-orange-400" />}
+                  label="CDOWN:"
+                  unit="s"
+                  min={1}
+                  max={20}
+                  value={Math.round((activeSelectedNode.data.cbCooldown || 5000) / 1000)}
+                  onCommit={(v) => {
+                    const dbId = edges.find(e => e.source === activeSelectedNode.id && nodes.find(n => n.id === e.target)?.type === 'database')?.target;
+                    if (dbId) socket.emit('set_cb_config', { apiId: activeSelectedNode.id, dependencyId: dbId, cooldownPeriod: v * 1000 });
+                  }}
+                  accent="accent-orange-500"
+                />
               </div>
             )}
 
             {/* Crash / Repair controls */}
             <div className="flex gap-2">
-              {selectedNode.data.status === 'failed' ? (
+              {activeSelectedNode.data.status === 'failed' ? (
                 <button
                   onClick={() => triggerNodeControl('repair')}
                   className="px-3 py-1.5 bg-statusActive/15 border border-statusActive/30 hover:bg-statusActive/25 text-statusActive text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"

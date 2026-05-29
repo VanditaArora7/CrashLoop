@@ -1,4 +1,4 @@
-import React from 'react';
+import { useMemo } from 'react';
 import { 
   ResponsiveContainer, 
   LineChart, 
@@ -8,12 +8,13 @@ import {
   Tooltip, 
   CartesianGrid 
 } from 'recharts';
-import { 
-  Activity, 
-  Clock, 
-  AlertTriangle, 
-  Zap, 
-  Layers 
+import {
+  Activity,
+  Clock,
+  AlertTriangle,
+  Zap,
+  Layers,
+  TrendingUp
 } from 'lucide-react';
 
 export default function Dashboard({ metrics }) {
@@ -23,6 +24,8 @@ export default function Dashboard({ metrics }) {
     failuresPerSec = 0,
     retries = 0,
     avgLatency = 0,
+    p95Latency = 0,
+    p99Latency = 0,
     cacheHitRatio = 0,
     queueDepth = 0,
     dlqDepth = 0,
@@ -31,11 +34,14 @@ export default function Dashboard({ metrics }) {
     history = []
   } = metrics || {};
 
-  // Formats historical timestamp for charts
-  const chartData = history.map(item => ({
-    ...item,
-    time: new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  }));
+  // Formats historical timestamp for charts — memoized to prevent re-render churn
+  const chartData = useMemo(() =>
+    history.map(item => ({
+      ...item,
+      time: new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    })),
+    [history]
+  );
 
   const failureRate = requestsPerSec > 0 ? ((failuresPerSec / requestsPerSec) * 100).toFixed(1) : '0.0';
 
@@ -119,6 +125,21 @@ export default function Dashboard({ metrics }) {
           </div>
           <div className="text-[9px] text-zinc-500 font-mono mt-1">
             DLQ Size: <span className={dlqDepth > 0 ? 'text-red-400 font-bold' : 'text-zinc-500'}>{dlqDepth}</span>
+          </div>
+        </div>
+
+        {/* P95 Latency CARD */}
+        <div className="p-3 rounded-xl border border-glassBorder bg-zinc-900/30 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-zinc-500">
+            <span className="text-[10px] font-bold tracking-wider uppercase">P95 Latency</span>
+            <TrendingUp size={14} className="text-indigo-400" />
+          </div>
+          <div className="mt-2">
+            <span className="text-xl font-bold font-mono text-zinc-100">{p95Latency}</span>
+            <span className="text-[10px] text-zinc-400 font-medium ml-1">ms</span>
+          </div>
+          <div className="text-[9px] text-zinc-500 font-mono mt-1">
+            P99: <span className="text-indigo-400">{p99Latency}ms</span>
           </div>
         </div>
       </div>
