@@ -104,6 +104,36 @@ class SimulationEngine {
     }
   }
 
+  setCacheHitRatio(nodeId, ratio) {
+    const node = this.nodes.get(nodeId);
+    if (node) {
+      node.cacheHitRatio = Math.max(0, Math.min(1, parseFloat(ratio)));
+      this.log('INFO', `Set Cache Hit Ratio of ${node.label} to ${(node.cacheHitRatio * 100).toFixed(0)}%`);
+      this.publishNodeState(node);
+    }
+  }
+
+  setCircuitBreakerConfig(apiId, dependencyId, config) {
+    const cbKey = `${apiId}:${dependencyId}`;
+    if (!this.circuitBreakers.has(cbKey)) {
+      this.circuitBreakers.set(cbKey, new CircuitBreaker(config));
+    } else {
+      const cb = this.circuitBreakers.get(cbKey);
+      if (config.failureThreshold !== undefined) {
+        cb.failureThreshold = Math.max(1, parseInt(config.failureThreshold));
+      }
+      if (config.cooldownPeriod !== undefined) {
+        cb.cooldownPeriod = Math.max(1000, parseInt(config.cooldownPeriod));
+      }
+    }
+    this.log('INFO', `Circuit Breaker config updated for ${apiId} -> ${dependencyId}`);
+  }
+
+  setQueueWorkerRate(jobsPerSecond) {
+    this.queueManager.setWorkerRate(jobsPerSecond);
+    this.log('INFO', `Queue worker rate set to ${jobsPerSecond} jobs/sec`);
+  }
+
   // Crash a node
   crashNode(id) {
     const node = this.nodes.get(id);
@@ -314,14 +344,14 @@ class SimulationEngine {
       // 4. Branching Node Behaviors
       if (node.type === 'cdn') {
         const hitRatio = node.cacheHitRatio !== undefined ? parseFloat(node.cacheHitRatio) : 0.6;
-        const isCdnHit = Math.random() < hitRatio;
+        const isCdnHit = Math.random() < Math.max(0, Math.min(1, hitRatio));
         if (isCdnHit) {
-          this.log('INFO', `CDN Cache HIT for request ${req.id}`);
+          this.log('INFO', `CDN Cache HIT for request ${req.id}`, { requestId: req.id });
           req.status = 'success';
           return req;
         }
         
-        this.log('WARN', `CDN Cache MISS for request ${req.id}`);
+        this.log('WARN', `CDN Cache MISS for request ${req.id}`, { requestId: req.id });
         // Find downstream load balancer
         const lb = this.findDownstreamNode(nodeId, 'load-balancer');
         if (!lb) {
@@ -352,14 +382,14 @@ class SimulationEngine {
           }
 
           try {
-            this.log('INFO', `Routing request ${req.id} → ${targetApi.label} (${strategyName})`);
+            this.log('INFO', `Routing request ${req.id} → ${targetApi.label} (${strategyName})`, { requestId: req.id });
             const res = await this.routeRequest(req, targetApi.id);
             apiSuccess = true;
             return res;
           } catch (err) {
             req.retries++;
             apiError = err;
-            this.log('WARN', `Routing to ${targetApi.label} failed: ${err.message}. Retrying (${req.retries}/3)...`);
+            this.log('WARN', `Routing to ${targetApi.label} failed: ${err.message}. Retrying (${req.retries}/3)...`, { requestId: req.id });
             await this.pubClient.publish('simulation_events', JSON.stringify({
               type: 'retry_triggered',
               requestId: req.id,
@@ -387,7 +417,7 @@ class SimulationEngine {
           const cb = this.circuitBreakers.get(cbKey);
 
           if (!cb.canRequest()) {
-            this.log('ERROR', `Circuit Breaker [OPEN] on ${node.label} for ${db.label}. Request blocked.`);
+            this.log('ERROR', `Circuit Breaker [OPEN] on ${node.label} for ${db.label}. Request blocked.`, { requestId: req.id });
             throw new Error(`Circuit Breaker OPEN for ${db.label}`);
           }
 
@@ -402,11 +432,12 @@ class SimulationEngine {
               await this.routeRequest(req, cache.id);
               req.source = originalSource; // Restore so downstream hops start from API server
 
-              const isCacheHit = Math.random() < 0.75; // 75% hit rate
+              const cacheHitRatio = cache.cacheHitRatio !== undefined ? parseFloat(cache.cacheHitRatio) : 0.75;
+              const isCacheHit = Math.random() < Math.max(0, Math.min(1, cacheHitRatio));
               
               if (isCacheHit) {
                 cacheHit = true;
-                this.log('INFO', `${node.label} cache HIT on ${cache.label}`);
+                this.log('INFO', `${node.label} cache HIT on ${cache.label}`, { requestId: req.id });
                 await this.pubClient.publish('simulation_events', JSON.stringify({
                   type: 'cache_hit',
                   apiId: nodeId,
@@ -414,7 +445,7 @@ class SimulationEngine {
                   timestamp: Date.now()
                 }));
               } else {
-                this.log('WARN', `${node.label} cache MISS on ${cache.label}`);
+                this.log('WARN', `${node.label} cache MISS on ${cache.label}`, { requestId: req.id });
                 await this.pubClient.publish('simulation_events', JSON.stringify({
                   type: 'cache_miss',
                   apiId: nodeId,
@@ -477,7 +508,7 @@ class SimulationEngine {
           createdAt: Date.now(),
           retries: 0
         };
-        this.log('INFO', `Enqueued job ${job.id} to Queue ${node.label}`);
+        this.log('INFO', `Enqueued job ${job.id} to Queue ${node.label}`, { requestId: req.id });
         await this.queueManager.enqueue(job);
         req.status = 'success';
         return req;
@@ -511,14 +542,15 @@ class SimulationEngine {
     }
   }
 
-  log(level, message) {
+  log(level, message, meta = {}) {
     console.log(`[${level}] ${message}`);
     if (this.pubClient) {
       this.pubClient.publish('simulation_events', JSON.stringify({
         type: 'log',
         level,
         message,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        ...meta
       }));
     }
   }

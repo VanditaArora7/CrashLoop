@@ -62,8 +62,20 @@ class RedisQueue {
     return await this.redisClient.lLen(this.dlqName);
   }
 
+  setWorkerRate(jobsPerSecond) {
+    const rate = Math.max(1, Math.min(50, Math.floor(jobsPerSecond)));
+    this.workerIntervalMs = 1000 / rate;
+    // Restart worker if running to apply new rate
+    if (this.workerInterval) {
+      this.stopWorker();
+      this.startWorker(this.onProcessJobCallback);
+    }
+  }
+
   startWorker(onProcessJob) {
     if (this.workerInterval) return;
+    this.onProcessJobCallback = onProcessJob;
+    const intervalMs = this.workerIntervalMs || 200;
     this.workerInterval = setInterval(async () => {
       if (this.isProcessing) return;
       this.isProcessing = true;
@@ -115,7 +127,7 @@ class RedisQueue {
       } finally {
         this.isProcessing = false;
       }
-    }, 200); // Check every 200ms
+    }, intervalMs);
   }
 
   stopWorker() {

@@ -84,9 +84,12 @@ class MetricsEngine {
 
   calculateTick() {
     const latencies = this.currentWindow.latencies;
-    const avgLatency = latencies.length > 0 
+    const avgLatency = latencies.length > 0
       ? parseFloat((latencies.reduce((a, b) => a + b, 0) / latencies.length).toFixed(1))
       : 0;
+
+    const p95Latency = this.calculatePercentile(latencies, 0.95);
+    const p99Latency = this.calculatePercentile(latencies, 0.99);
 
     const totalCacheQueries = this.currentWindow.cacheHits + this.currentWindow.cacheMisses;
     const cacheHitRatio = totalCacheQueries > 0
@@ -99,6 +102,8 @@ class MetricsEngine {
       failuresPerSec: this.currentWindow.failures,
       retries: this.currentWindow.retries,
       avgLatency,
+      p95Latency,
+      p99Latency,
       cacheHitRatio,
       queueDepth: this.currentWindow.queueDepth,
       dlqDepth: this.currentWindow.dlqDepth,
@@ -124,6 +129,13 @@ class MetricsEngine {
     this.currentWindow.latencies = [];
     this.currentWindow.cacheHits = 0;
     this.currentWindow.cacheMisses = 0;
+  }
+
+  calculatePercentile(sortedArray, percentile) {
+    if (!sortedArray || sortedArray.length === 0) return 0;
+    const arr = [...sortedArray].sort((a, b) => a - b);
+    const index = Math.ceil(arr.length * percentile) - 1;
+    return parseFloat(arr[Math.max(0, index)].toFixed(1));
   }
 
   stop() {

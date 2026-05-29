@@ -23,12 +23,12 @@ const SCENARIO_TOPOLOGIES = {
   },
   'load-balancing': {
     nodes: [
-      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 50, y: 200 }, cacheHitRatio: 0.0 },
-      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 200, y: 200 }, lbStrategy: 'round-robin' },
-      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 400, y: 80 } },
-      { id: 'api-2', type: 'api', label: 'Server-2', position: { x: 400, y: 200 } },
-      { id: 'api-3', type: 'api', label: 'Server-3', position: { x: 400, y: 320 } },
-      { id: 'db-1', type: 'database', label: 'PostgreSQL DB', position: { x: 600, y: 200 } }
+      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 50, y: 240 }, cacheHitRatio: 0.0 },
+      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 220, y: 240 }, lbStrategy: 'round-robin' },
+      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 450, y: 120 }, accentColor: '#3b82f6' },
+      { id: 'api-2', type: 'api', label: 'Server-2', position: { x: 450, y: 240 }, accentColor: '#10b981' },
+      { id: 'api-3', type: 'api', label: 'Server-3', position: { x: 450, y: 360 }, accentColor: '#f59e0b' },
+      { id: 'db-1', type: 'database', label: 'PostgreSQL DB', position: { x: 650, y: 240 } }
     ],
     edges: [
       { id: 'edge-cdn-lb', source: 'cdn-1', target: 'lb-1' },
@@ -42,24 +42,24 @@ const SCENARIO_TOPOLOGIES = {
   },
   'circuit-breaker': {
     nodes: [
-      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 50, y: 180 }, cacheHitRatio: 0.0 },
-      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 220, y: 180 } },
-      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 420, y: 180 } },
-      { id: 'db-1', type: 'database', label: 'PostgreSQL DB', position: { x: 620, y: 180 }, failureRate: 0.7, latency: 120 }
+      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 80, y: 250 }, cacheHitRatio: 0.0 },
+      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 280, y: 250 } },
+      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 480, y: 250 } },
+      { id: 'db-1', type: 'database', label: 'Degraded DB', position: { x: 680, y: 250 }, failureRate: 0.7, latency: 120 }
     ],
     edges: [
       { id: 'edge-cdn-lb', source: 'cdn-1', target: 'lb-1' },
       { id: 'edge-lb-api1', source: 'lb-1', target: 'api-1' },
-      { id: 'edge-api1-db', source: 'api-1', target: 'db-1' }
+      { id: 'edge-api1-db', source: 'api-1', target: 'db-1', data: { thick: true, label: 'CB Link' } }
     ]
   },
   'message-queue': {
     nodes: [
-      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 50, y: 180 }, cacheHitRatio: 0.0 },
-      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 200, y: 180 } },
-      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 360, y: 180 } },
-      { id: 'queue-1', type: 'queue', label: 'Message Queue', position: { x: 520, y: 180 } },
-      { id: 'db-1', type: 'database', label: 'PostgreSQL DB', position: { x: 680, y: 180 } }
+      { id: 'cdn-1', type: 'cdn', label: 'CDN Edge', position: { x: 50, y: 250 }, cacheHitRatio: 0.0 },
+      { id: 'lb-1', type: 'load-balancer', label: 'Load Balancer', position: { x: 200, y: 250 } },
+      { id: 'api-1', type: 'api', label: 'Server-1', position: { x: 380, y: 250 } },
+      { id: 'queue-1', type: 'queue', label: 'Message Queue', position: { x: 560, y: 250 }, isProminent: true },
+      { id: 'db-1', type: 'database', label: 'PostgreSQL DB', position: { x: 740, y: 250 } }
     ],
     edges: [
       { id: 'edge-cdn-lb', source: 'cdn-1', target: 'lb-1' },
@@ -248,7 +248,7 @@ async function initSocketHandler(io) {
         console.warn('Invalid node_control: nodeId is required and must be a string');
         return;
       }
-      const validActions = ['crash', 'repair', 'set_latency', 'set_failure_rate'];
+      const validActions = ['crash', 'repair', 'set_latency', 'set_failure_rate', 'set_cache_hit_ratio'];
       if (!validActions.includes(action)) {
         console.warn(`Invalid node_control action: ${action}. Expected one of ${validActions.join(', ')}`);
         return;
@@ -266,6 +266,9 @@ async function initSocketHandler(io) {
           break;
         case 'set_failure_rate':
           SimulationEngine.setFailureRate(nodeId, value);
+          break;
+        case 'set_cache_hit_ratio':
+          SimulationEngine.setCacheHitRatio(nodeId, value);
           break;
         default:
           break;
@@ -286,6 +289,26 @@ async function initSocketHandler(io) {
       }
       SimulationEngine.setLoadBalancingStrategy(lbId, strategy);
       io.emit('lb_strategy_changed', { lbId, strategy });
+    });
+
+    socket.on('set_cb_config', (data) => {
+      const { apiId, dependencyId, failureThreshold, cooldownPeriod } = data;
+      if (!apiId || !dependencyId) {
+        console.warn('Invalid set_cb_config: apiId and dependencyId are required');
+        return;
+      }
+      SimulationEngine.setCircuitBreakerConfig(apiId, dependencyId, { failureThreshold, cooldownPeriod });
+      io.emit('cb_config_changed', { apiId, dependencyId, failureThreshold, cooldownPeriod });
+    });
+
+    socket.on('set_queue_rate', (data) => {
+      const { jobsPerSecond } = data;
+      if (typeof jobsPerSecond !== 'number' || jobsPerSecond < 1 || jobsPerSecond > 50) {
+        console.warn('Invalid set_queue_rate: jobsPerSecond must be a number between 1 and 50');
+        return;
+      }
+      SimulationEngine.setQueueWorkerRate(jobsPerSecond);
+      io.emit('queue_rate_changed', { jobsPerSecond });
     });
 
     socket.on('save_layout', async (data) => {
