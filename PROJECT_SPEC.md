@@ -317,7 +317,7 @@ The Log Viewer is a critical observability surface. The current implementation s
 - **Benefit:** Users know when telemetry is stale
 
 #### IMP-06: Add Keyboard Shortcuts
-- **Scope:** `Space` = start/stop simulation, `Delete` = remove selected node, `R` = reset layout
+- **Scope:** `Space` = start/stop simulation, `Delete` = remove selected node, `R` = reset layout, `Ctrl+Z` = undo topology change, `Ctrl+Shift+Z` / `Ctrl+Y` = redo
 - **Benefit:** Power-user productivity
 
 #### IMP-07: Add Undo / Redo for Topology Changes
@@ -351,6 +351,13 @@ The Log Viewer is a critical observability surface. The current implementation s
 #### IMP-14: Improve Recharts Performance
 - **Scope:** Replace `ResponsiveContainer` with fixed dimensions or debounce resizes; memoize chart data
 - **Benefit:** Reduce re-render cost on every metrics tick
+
+#### IMP-15: Visually Redesign Pre-Built Scenario Diagrams
+- **Scope:** The three pre-built playgrounds (Load Balancing, Circuit Breaker, Message Queue) should have topology layouts that are visually designed to reflect their topic:
+  - **Load Balancing:** Fan-out layout — LB node centered left, API replica nodes stacked vertically on the right, clear visual symmetry showing traffic distribution. Use distinct colors for each replica server.
+  - **Circuit Breaker:** Linear pipeline layout — CDN → LB → API → DB in a straight horizontal line, emphasizing the single critical path. The API→DB edge should visually stand out (thicker, labeled) since that's where the breaker lives.
+  - **Message Queue:** Buffer-style layout — API node on the left, Queue node in the center as a large "buffer" shape, DB on the right. The queue should be visually prominent (larger or centered) to emphasize its role as the pressure-relief valve.
+- **Benefit:** Users can instantly grasp the concept just by looking at the diagram shape, before reading any text or starting the simulation
 
 ---
 
@@ -476,16 +483,16 @@ The Log Viewer is a critical observability surface. The current implementation s
 
 | # | Task | Status |
 |---|------|--------|
-| 1.1 | Unify scenario topology definitions (MOD-01) | ⬜ |
-| 1.2 | Fix node drag sync race condition (MOD-03) | ⬜ |
-| 1.3 | Remove unused `framer-motion` dependency (MOD-04) | ⬜ |
-| 1.4 | Add server-side input validation (IMP-13) | ⬜ |
-| 1.5 | Add connection status indicator in header (IMP-05) | ⬜ |
-| 1.6 | Add Prettier + ESLint pre-commit hooks (IMP-03) | ⬜ |
-| 1.7 | Add client error boundaries (IMP-04) | ⬜ |
-| 1.8 | Add basic Jest tests for CircuitBreaker and RoutingStrategy (IMP-02) | ⬜ |
-| 1.9 | Add keyboard shortcuts (Space, Delete, R) (IMP-06) | ⬜ |
-| 1.10 | Add rate limiting to traffic generation (MOD-02) | ⬜ |
+| 1.1 | Unify scenario topology definitions (MOD-01) | ✅ |
+| 1.2 | Fix node drag sync race condition (MOD-03) | ✅ |
+| 1.3 | Remove unused `framer-motion` dependency (MOD-04) | ✅ |
+| 1.4 | Add server-side input validation (IMP-13) | ✅ |
+| 1.5 | Add connection status indicator in header (IMP-05) | ✅ |
+| 1.6 | Add Prettier + ESLint pre-commit hooks (IMP-03) | ✅ |
+| 1.7 | Add client error boundaries (IMP-04) | ✅ |
+| 1.8 | Add basic Jest tests for CircuitBreaker and RoutingStrategy (IMP-02) | ✅ |
+| 1.9 | Add keyboard shortcuts (Space, Delete, R, Ctrl+Z undo, Ctrl+Shift+Z/Ctrl+Y redo) (IMP-06) | ✅ |
+| 1.10 | Add rate limiting to traffic generation (MOD-02) | ✅ |
 
 ---
 
@@ -494,13 +501,13 @@ The Log Viewer is a critical observability surface. The current implementation s
 
 | # | Task | Status |
 |---|------|--------|
-| 2.1 | Log level filter bar with toggle chips (LOG-01) | ⬜ |
-| 2.2 | Live search with debounce and match highlighting (LOG-02) | ⬜ |
-| 2.3 | Expandable log detail drawer with raw JSON (LOG-03) | ⬜ |
-| 2.4 | Request ID traceability — click to filter by request (LOG-04) | ⬜ |
-| 2.5 | Log action toolbar — Clear, Copy All, Export, Pause (LOG-05) | ⬜ |
-| 2.6 | Event-type color coding with left border + icons (LOG-07) | ⬜ |
-| 2.7 | Relative timestamps with hover absolute tooltip (LOG-08) | ⬜ |
+| 2.1 | Log level filter bar with toggle chips (LOG-01) | ✅ |
+| 2.2 | Live search with debounce and match highlighting (LOG-02) | ✅ |
+| 2.3 | Expandable log detail drawer with raw JSON (LOG-03) | ✅ |
+| 2.4 | Request ID traceability — click to filter by request (LOG-04) | ✅ |
+| 2.5 | Log action toolbar — Clear, Copy All, Export, Pause (LOG-05) | ✅ |
+| 2.6 | Event-type color coding with left border + icons (LOG-07) | ✅ |
+| 2.7 | Relative timestamps with hover absolute tooltip (LOG-08) | ✅ |
 
 ---
 
@@ -509,13 +516,13 @@ The Log Viewer is a critical observability surface. The current implementation s
 
 | # | Task | Status |
 |---|------|--------|
-| 3.1 | Pause-on-hover with catch-up buffer (LOG-06) | ⬜ |
-| 3.2 | Keyboard navigation for log list (↑↓ Enter Home End / c p) (LOG-10) | ⬜ |
-| 3.3 | Smart log grouping / deduplication (LOG-11) | ⬜ |
-| 3.4 | Jump-to-node integration — click node refs to focus canvas (LOG-12) | ⬜ |
-| 3.5 | Log buffer size indicator and adjustable cap (LOG-13) | ⬜ |
-| 3.6 | Severity histogram bar above log list (LOG-14) | ⬜ |
-| 3.7 | Log viewer settings panel (LOG-15) | ⬜ |
+| 3.1 | Pause-on-hover with catch-up buffer (LOG-06) | ✅ |
+| 3.2 | Keyboard navigation for log list (↑↓ Enter Home End / c p) (LOG-10) | ✅ |
+| 3.3 | Smart log grouping / deduplication (LOG-11) | ✅ |
+| 3.4 | Jump-to-node integration — click node refs to focus canvas (LOG-12) | ✅ |
+| 3.5 | Log buffer size indicator and adjustable cap (LOG-13) | ✅ |
+| 3.6 | Severity histogram bar above log list (LOG-14) | ✅ |
+| 3.7 | Log viewer settings panel (LOG-15) | ✅ |
 
 ---
 
@@ -524,16 +531,17 @@ The Log Viewer is a critical observability surface. The current implementation s
 
 | # | Task | Status |
 |---|------|--------|
-| 4.1 | Add cache hit ratio slider for CDN/Cache nodes (MOD-09) | ⬜ |
-| 4.2 | Make queue worker rate configurable (MOD-06) | ⬜ |
-| 4.3 | Add per-link circuit breaker configuration (MOD-05) | ⬜ |
-| 4.4 | Add P95/P99 latency metrics to dashboard (IMP-10) | ⬜ |
-| 4.5 | Add request tracing / waterfall view on log click (IMP-11) | ⬜ |
-| 4.6 | Add undo/redo for topology changes (IMP-07) | ⬜ |
-| 4.7 | Add export/import topology JSON (IMP-09) | ⬜ |
-| 4.8 | Add onboarding tour for first-time users (IMP-12) | ⬜ |
-| 4.9 | Improve Recharts performance with memoization (IMP-14) | ⬜ |
-| 4.10 | Add log throughput mini-sparkline in header (LOG-09) | ⬜ |
+| 4.1 | Add cache hit ratio slider for CDN/Cache nodes (MOD-09) | ✅ |
+| 4.2 | Make queue worker rate configurable (MOD-06) | ✅ |
+| 4.3 | Add per-link circuit breaker configuration (MOD-05) | ✅ |
+| 4.4 | Add P95/P99 latency metrics to dashboard (IMP-10) | ✅ |
+| 4.5 | Add request tracing / waterfall view on log click (IMP-11) | ✅ |
+| 4.6 | Add undo/redo for topology changes (IMP-07) | ✅ |
+| 4.7 | Add export/import topology JSON (IMP-09) | ✅ |
+| 4.8 | Add onboarding tour for first-time users (IMP-12) | ✅ |
+| 4.9 | Improve Recharts performance with memoization (IMP-14) | ✅ |
+| 4.10 | Add log throughput mini-sparkline in header (LOG-09) | ✅ |
+| 4.11 | Visually redesign pre-built scenario diagrams (IMP-15) | ✅ |
 
 ---
 
