@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import Sidebar from './components/Sidebar';
 import Canvas from './components/Canvas';
 import LogViewer from './components/LogViewer';
 import Dashboard from './components/Dashboard';
 import ErrorBoundary from './components/ErrorBoundary';
+import RequestTraceModal from './components/RequestTraceModal';
+import OnboardingTour from './components/OnboardingTour';
 
 const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001';
 const socket = io(SOCKET_URL, {
@@ -30,10 +32,28 @@ export default function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [requestsPerSecond, setRequestsPerSecond] = useState(10);
   const [logs, setLogs] = useState([]);
+  const [maxLogEntries, setMaxLogEntries] = useState(() => {
+    try {
+      const saved = localStorage.getItem('crashloop:logviewer:maxEntries');
+      return saved ? Math.max(50, Math.min(500, parseInt(saved, 10))) : 150;
+    } catch { return 150; }
+  });
+
+  const handleMaxLogEntriesChange = useCallback((v) => {
+    setMaxLogEntries(v);
+    try { localStorage.setItem('crashloop:logviewer:maxEntries', String(v)); } catch {}
+  }, []);
+
+  const handleClearLogs = useCallback(() => {
+    setLogs([]);
+  }, []);
   const [telemetry, setTelemetry] = useState({ nodes: [], circuitBreakers: [] });
   const [lbRequestsLog, setLbRequestsLog] = useState([]);
   const [scenarios, setScenarios] = useState({});
+  const scenariosRef = useRef({});
+  useEffect(() => { scenariosRef.current = scenarios; }, [scenarios]);
   const [connectionStatus, setConnectionStatus] = useState('connecting');
+  const [traceRequestId, setTraceRequestId] = useState(null);
   const [metrics, setMetrics] = useState({
     requestsPerSec: 0,
     successPerSec: 0,
@@ -77,10 +97,11 @@ export default function App() {
             id: `${Date.now()}-${Math.random()}`,
             level: event.level,
             message: event.message,
-            timestamp: event.timestamp || Date.now()
+            timestamp: event.timestamp || Date.now(),
+            event: { ...event }
           };
           const next = [...prev, newLog];
-          if (next.length > 150) next.shift();
+          if (next.length > maxLogEntries) next.shift();
           return next;
         });
       }
@@ -125,7 +146,7 @@ export default function App() {
       socket.off('metrics_update');
       socket.off('layout_saved_success');
     };
-  }, []);
+  }, [maxLogEntries]);
 
   const handleToggleSimulation = useCallback(() => {
     if (isSimulating) {
@@ -149,7 +170,7 @@ export default function App() {
     setLbRequestsLog([]);
     
     // Load scenario topology onto server
-    const topology = scenarios[scenario];
+    const topology = scenariosRef.current[scenario];
     if (!topology) {
       console.warn(`Scenario "${scenario}" not yet loaded from server`);
       return;
@@ -175,7 +196,7 @@ export default function App() {
       setIsSimulating(false);
       socket.emit('stop_simulation');
     }
-  }, [requestsPerSecond, scenarios]);
+  }, [requestsPerSecond]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -314,7 +335,13 @@ export default function App() {
 
         {/* Right Log stream terminal */}
         <ErrorBoundary title="Log Viewer Error">
-          <LogViewer logs={logs} />
+          <LogViewer
+            logs={logs}
+            onTraceRequest={setTraceRequestId}
+            maxLogEntries={maxLogEntries}
+            onMaxLogEntriesChange={handleMaxLogEntriesChange}
+            onClearLogs={handleClearLogs}
+          />
         </ErrorBoundary>
       </div>
 
@@ -322,6 +349,18 @@ export default function App() {
       <ErrorBoundary title="Dashboard Error">
         <Dashboard metrics={metrics} />
       </ErrorBoundary>
+
+      {/* Request Trace Modal */}
+      {traceRequestId && (
+        <RequestTraceModal
+          requestId={traceRequestId}
+          logs={logs}
+          onClose={() => setTraceRequestId(null)}
+        />
+      )}
+
+      {/* First-time onboarding tour */}
+      <OnboardingTour />
     </div>
   );
 }
